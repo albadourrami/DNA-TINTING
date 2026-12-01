@@ -23,5 +23,12 @@ export default {
   // depth = how far down from the top edge the strip reaches, along the glass (0.127 m = 5 in).
   // The full windshield can be tinted too (a separate, pricier option).
   windshield: { meshes: ['Glass_Windshield'], strip: { depth: 0.127 }, full: true },
+  // Pearl white with a deep clearcoat: the cleanest canvas for showing tint.
+  appearance: {
+    paint_silver: { color: '#eef0f3', metalness: 0.04, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.025 },
+  },
+  smoothPaint: 38,                                     // degrees: recompute body normals (no ripples)
+  // Logo on both sides, centred on one panel so it never crosses a door gap.
+  decal: { src: 'assets/vehicles/decal-logo.webp', width: 0.7, at: [-0.11, 0.43] },
   pricing: {},                                         // overrides for pricing.js defaults
 };

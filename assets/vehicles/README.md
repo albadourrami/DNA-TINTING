@@ -8,8 +8,8 @@ means adding files, not changing code.
 
 | Id | Slot | Source | Notes |
 |---|---|---|---|
-| `amg-c63` | Sedan / Coupe pricing | Owner-supplied model (confirm its license allows commercial website use) | Four-door sedan in satin grey-silver with DNA Tinting logo decals (doors + trunk). The source has no interior, plates, exhaust or brakes, so the build generates a cabin, US plates, a rear diffuser with quad exhaust tips, and brake discs with red calipers (`details` in the recipe). |
-| `mercedes-gls` | SUV / Truck pricing | Purchased model (commercial license, owner-supplied) | Satin grey-silver with DNA Tinting logo decals on both sides. Full interior. The panoramic roof stays factory glass. Rear windows = rear door glass; the third-row glass is a separate pair of optional "extra" windows (`quarterDriver` / `quarterPassenger`). |
+| `amg-c63` | Sedan / Coupe pricing | Owner-supplied model (confirm its license allows commercial website use) | Four-door sedan in pearl white with the DNA Tinting logo on both rear doors. The source has no interior, plates, exhaust or brakes, so the build generates a cabin, US plates, a rear diffuser with quad exhaust tips, and brake discs with red calipers (`details` in the recipe). |
+| `mercedes-gls` | SUV / Truck pricing | Purchased model (commercial license, owner-supplied) | Pearl white with the DNA Tinting logo on both rear doors. Full interior. The panoramic roof stays factory glass. Rear windows = rear door glass; the third-row glass is a separate pair of optional "extra" windows (`quarterDriver` / `quarterPassenger`). |
 
 Hidden but kept working (`enabled: false`; preview with `?studio-vehicle=<id>`):
 - `audi-a3`: the earlier sedan, replaced by the AMG C63.
@@ -59,11 +59,21 @@ vehicles get it automatically; customers can skip or replay it.
 
 ## Paint + logo decals
 
-Both cars use the `paint_silver` role in `tools/vehicles/recipes.py`. The DNA Tinting decals come
-from `details.decals` in a recipe (`side_width`, `side_z`, `side_y`, optional `rear_width` /
-`rear_z`, all in meters or fractions of the car's height/length): the build turns
-`assets/logo.png` into a transparent decal and ray-casts a fine grid onto the body so the vinyl
-follows the panels, reading correctly from each side. Change the logo file and rebuild to update.
+Paint, smoothing and the logo are set in each vehicle's config, so no rebuild is needed:
+
+- `appearance: { paint_silver: { color, metalness, roughness, clearcoat, clearcoatRoughness } }`
+  repaints the body. Both cars are pearl white (`#eef0f3`, deep clearcoat), the cleanest canvas
+  for showing tint. Try another colour by changing `color` (e.g. `#060709` black, `#0c2146` blue).
+- `smoothPaint: 38` recomputes the body's shading normals (sharp only past 38°), which removes
+  the dents and ripples some models show in glossy paint.
+- `decal: { src, width, at: [along, height] }` puts the logo on both sides at runtime:
+  `src` is `assets/vehicles/decal-logo.webp` (made from `assets/logo.png` at 2× with a truly
+  transparent background), `width` is in meters, `along` runs from the rear (-0.5) to the front
+  (0.5) and `height` from the ground (0) to the roof (1). Keep it on one panel so it never
+  crosses a door gap. The logo decal baked into the GLB is hidden when `decal` is set.
+
+After changing any of these, regenerate `poster.webp` / `thumb.webp` (step 4 above): the poster
+is what customers see until they tap "View 3D model".
 
 ## Windshield: top strip or full
 

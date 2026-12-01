@@ -8,6 +8,8 @@ import { KTX2Loader } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/
 import { MeshoptDecoder } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/libs/meshopt_decoder.module.js/+esm';
 import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/controls/OrbitControls.js/+esm';
 import { Reflector } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/objects/Reflector.js/+esm';
+import { toCreasedNormals } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/utils/BufferGeometryUtils.js/+esm';
+import { DecalGeometry } from 'https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/geometries/DecalGeometry.js/+esm';
 import { buildGlassZones } from './glass-zones.js';
 import { GlassZone, factoryGlassMaterial } from './glass.js';
 
@@ -650,6 +652,53 @@ export async function createTintViewer(container, { tier = pickTier(), debug = f
     pickables.push(...stripMeshes);
   }
 
+  // ---------- Logo decals: the brand logo projected onto each side of the body ----------
+  // v.decal = { src, width (m), at: [along, height] } — `along` from rear (-0.5) to front (0.5),
+  // `height` from the ground (0) to the roof (1). Placed by ray casting onto the paint, so the
+  // logo follows the panel and reads the right way round from both sides.
+  async function addLogoDecals(v, token) {
+    const { src, width = 0.8, at = [0, 0.45], sides = ['left', 'right'], offsets = {} } = v.decal;
+    const paint = [];
+    model.traverse((o) => { if (o.isMesh && /^paint/.test([].concat(o.material)[0]?.name || '')) paint.push(o); });
+    if (!paint.length) return;
+    let map;
+    try { map = await new THREE.TextureLoader().loadAsync(src); } catch { return; }
+    if (token !== loadToken || disposed) { map.dispose(); return; }
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const aspect = map.image.width / map.image.height;
+    const paintMat = [].concat(paint[0].material)[0];
+    const size = bounds.getSize(new THREE.Vector3());
+    const ray = new THREE.Raycaster();
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const side of sides) {
+      const sx = side === 'left' ? 1 : -1;
+      const [along, height] = offsets[side] || at;
+      const z = bounds.min.z + (along + 0.5) * size.z;
+      const y = bounds.min.y + height * size.y;
+      ray.set(new THREE.Vector3(sx * (size.x + 1), y, z), new THREE.Vector3(-sx, 0, 0));
+      const hit = ray.intersectObjects(paint, false)[0];
+      if (!hit) continue;
+      const n = new THREE.Vector3(sx, 0, 0);            // project straight in from the side
+      const xAxis = new THREE.Vector3().crossVectors(up, n).normalize();
+      const yAxis = new THREE.Vector3().crossVectors(n, xAxis);
+      const orient = new THREE.Euler().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, n));
+      const geo = new DecalGeometry(hit.object, hit.point, orient, new THREE.Vector3(width, width / aspect, 0.35));
+      const mat = new THREE.MeshPhysicalMaterial({
+        name: 'logo-decal', map, transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+        roughness: paintMat.roughness ?? 0.3, metalness: 0, clearcoat: paintMat.clearcoat ?? 1, clearcoatRoughness: paintMat.clearcoatRoughness ?? 0.05,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = 2;
+      mesh.castShadow = false;
+      // DecalGeometry is built in world space; parent it to the pivot without moving it.
+      pivot.updateMatrixWorld(true);
+      mesh.applyMatrix4(pivot.matrixWorld.clone().invert());
+      pivot.add(mesh);
+    }
+  }
+
   async function loadVehicle(v) {
     const token = ++loadToken;
     emit('progress', { ratio: 0 });
@@ -691,7 +740,16 @@ export async function createTintViewer(container, { tier = pickTier(), debug = f
         if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
         if (m.transparent) m.depthWrite = false; // lamp covers etc.: no sorting holes
       }
+      // Smooth body shading: some models have uneven triangulation that shows as dents and
+      // ripples in the paint. Recomputed normals (sharp only past `smoothPaint` degrees) fix it.
+      if (v.smoothPaint && /^paint/.test([].concat(o.material)[0]?.name || '')) {
+        o.geometry = toCreasedNormals(o.geometry, v.smoothPaint * DEG);
+      }
+      // The logo decal baked into the model is replaced by the crisp runtime decals below.
+      if (v.decal && [].concat(o.material).some((m) => m.name === 'decal')) o.visible = false;
     });
+    if (v.decal) await addLogoDecals(v, token);
+    if (token !== loadToken || disposed) return false;
 
     // Windows → zones.
     const { zones: zoneMeshes, otherGlass, report } = buildGlassZones(pivot, model, v);
@@ -724,7 +782,7 @@ export async function createTintViewer(container, { tier = pickTier(), debug = f
     floorGlow.scale.set(extent * 2.6, extent * 2.6, 1);
     if (reflector) { reflector.scale.set(extent * 2.2, extent * 2.2, 1); reflector.position.y = 0; }
     cabinLight.position.set(0, size.y * 0.62, 0);
-    cabinLight.userData.base = 0.9 * radius;
+    cabinLight.userData.base = 0.6 * radius;
     cabinLight.intensity = cabinLight.userData.base;
     contact.scale.set(size.x * 1.25, size.z * 1.12, 1);
     shadowCatcher.scale.set(extent * 3, extent * 3, 1);

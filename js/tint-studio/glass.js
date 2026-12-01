@@ -22,7 +22,7 @@ const HIGHLIGHT = new THREE.Color('#4f9bff');
 // Perceived darkness: a studio interior is brighter than a real cabin, so linear VLT alone
 // looks too light. The exponent pulls mid shades darker, matching real-world photos
 // (35% should read as clearly tinted, 5% as near-black but still glassy).
-const perceived = (vlt) => Math.pow(THREE.MathUtils.clamp(vlt, 0, 1), 1.35);
+const perceived = (vlt) => Math.pow(THREE.MathUtils.clamp(vlt, 0, 1), 1.7);
 
 const damp = (cur, target, dt, speed = 11) => cur + (target - cur) * (1 - Math.exp(-speed * dt));
 

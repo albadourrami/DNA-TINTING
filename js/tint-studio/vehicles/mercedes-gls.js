@@ -25,5 +25,12 @@ export default {
     quarterPassenger: { meshes: ['Glass_QuarterPassenger'] },
   },
   windshield: { meshes: ['Glass_Windshield'], strip: { depth: 0.127 }, full: true },
+  // Pearl white with a deep clearcoat: the cleanest canvas for showing tint.
+  appearance: {
+    paint_silver: { color: '#eef0f3', metalness: 0.04, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.025 },
+  },
+  smoothPaint: 38,                                     // degrees: recompute body normals (no ripples)
+  // Logo on both sides, centred on one panel so it never crosses a door gap.
+  decal: { src: 'assets/vehicles/decal-logo.webp', width: 0.88, at: [-0.1, 0.41] },
   pricing: {},
 };

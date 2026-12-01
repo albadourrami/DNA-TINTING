@@ -19,9 +19,6 @@ const els = {
   note: $('studioNote'),
   hint: $('studioHint'),
   credit: $('studioCredit'),
-  badgeVlt: $('studioBadgeVlt'),
-  badgeCount: $('studioBadgeCount'),
-  compare: $('studioCompare'),
   fullscreen: $('studioFullscreen'),
   intro: $('studioIntro'),
   skip: $('studioSkip'),
@@ -35,17 +32,24 @@ const els = {
   carbon: $('filmCarbon'),
   ceramicAmount: $('ceramicUpgradeAmount'),
   summary: $('configSummary'),
-  pop: $('zonePop'),
-  popTitle: $('zonePopTitle'),
-  popKicker: $('zonePopKicker'),
-  popValue: $('zonePopValue'),
-  popModes: $('zonePopModes'),
-  popChips: $('zonePopChips'),
-  popAll: $('zonePopAll'),
-  popClose: $('zonePopClose'),
   pin: $('zonePin'),
-  leader: $('zoneLeader'),
-  leaderLine: $('zoneLeaderLine'),
+  dock: $('tintDock'),
+  dockOpen: $('tintDockOpen'),
+  dockValue: $('tintDockValue'),
+  dockSwatch: $('tintDockSwatch'),
+  sheet: $('tintSheet'),
+  sheetKicker: $('tintSheetKicker'),
+  sheetTitle: $('tintSheetTitle'),
+  sheetValue: $('tintSheetValue'),
+  sheetClose: $('tintSheetClose'),
+  sheetModes: $('tintSheetModes'),
+  range: $('tintRange'),
+  stops: $('tintStops'),
+  sheetDesc: $('tintSheetDesc'),
+  applyAll: $('tintApplyAll'),
+  applyAllText: $('tintApplyAllText'),
+  upsell: $('ceramicUpsell'),
+  upsellAmount: $('ceramicUpsellAmount'),
   wsStep: $('studioStripStep'),
   wsModes: $('wsModes'),
   wsStripPrice: $('wsStripPrice'),
@@ -78,7 +82,7 @@ const state = {
   extraWindows: false,    // SUV: has extra windows behind the rear doors (quarter / third row)
   vlt: initialVlt,        // the "every window" shade from the slider; new windows start here
   compare: false,
-  open: null,             // window whose picker is open
+  open: null,             // tint menu: null (closed), 'all' (every window) or the window being edited
 };
 
 // ---------- What the current vehicle offers ----------
@@ -155,15 +159,20 @@ function renderZones() {
     row.className = `zone-row${z.extra ? ' zone-row--extra' : ''}`;
     row.dataset.zone = z.id;
     row.innerHTML = `
-      <div class="zone-row-head">
-        <button type="button" class="zone-row-name" aria-label="Show the ${z.label.toLowerCase()} window on the car">${z.label}${z.extra ? ' <em class="extra-price zone-extra-price"></em>' : ''}</button>
-        <span class="zone-row-value" aria-hidden="true"></span>
-      </div>
-      <div class="zone-row-chips" role="radiogroup" aria-label="${z.label} tint">${[0, ...SHADES.map((x) => x.vlt)].map((v) => chipHtml(v, false)).join('')}</div>`;
-    row.querySelector('.zone-row-name').addEventListener('click', () => showZone(z.id));
-    row.querySelectorAll('.shade-chip').forEach((c) => c.addEventListener('click', () => {
-      setZoneTint(z.id, Number(c.dataset.vlt), { from: 'list' });
-    }));
+      <button type="button" class="zone-row-toggle" role="switch" aria-checked="false">
+        <span class="zone-row-check" aria-hidden="true"></span>
+        <span class="zone-row-name">${z.label}${z.extra ? ' <em class="extra-price zone-extra-price"></em>' : ''}</span>
+      </button>
+      <button type="button" class="zone-row-shade" aria-label="Change the ${z.label.toLowerCase()} shade">
+        <span class="tint-swatch" aria-hidden="true"></span><span class="zone-row-value"></span>
+      </button>`;
+    row.querySelector('.zone-row-toggle').addEventListener('click', () => {
+      setZoneTint(z.id, state.tints.has(z.id) && isActive(z.id) ? 0 : state.vlt, { from: 'list' });
+    });
+    row.querySelector('.zone-row-shade').addEventListener('click', () => {
+      if (!state.tints.has(z.id) || !isActive(z.id)) setZoneTint(z.id, state.vlt, { from: 'auto' });
+      showZone(z.id, { scroll: true });
+    });
     els.zoneMap.appendChild(row);
   }
   for (const p of PACKAGES) {
@@ -247,131 +256,119 @@ function flashRow(id) {
 }
 
 // Name in the list → swing the camera to that window and open its picker.
-async function showZone(id) {
-  if (!viewer) return;
-  if (!reducedMotion) await viewer.view(viewOf(id), 800);
+async function showZone(id, { scroll = false } = {}) {
+  if (scroll) {
+    const r = els.stage.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight) els.stage.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+  }
   openPicker(id);
+  if (viewer && !reducedMotion && id !== 'all') viewer.view(viewOf(id), 800);
 }
 
-// ---------- On-car window picker (popover pinned to the tapped window) ----------
-const compactStage = () => els.stage.clientWidth < 620;
+// ---------- Slide-up tint menu ----------
+// id 'all' = every tinted window at once; otherwise one window (or the windshield).
+const pickerStops = (id) => (id === 'all' || id === 'windshield' ? SHADES.map((x) => x.vlt) : [...SHADES.map((x) => x.vlt), 0]);   // dark → light, factory glass last
+function canPick(id) {
+  if (id === 'all') return true;
+  if (id === 'windshield') return windshieldModes().length > 0;
+  if (!isActive(id) && !(zoneById(id)?.extra && hasExtras())) return false;
+  return !viewer || viewer.availableZones().includes(id);
+}
 function openPicker(id) {
-  if (!viewer || !viewer.availableZones().includes(id)) return;
+  if (!canPick(id)) return;
   const isWs = id === 'windshield';
   const extra = zoneById(id)?.extra;
   const was = state.open;
   state.open = id;
-  viewer.focusZone(id);
-  els.popTitle.textContent = zoneLabel(id);
+  viewer?.focusZone(id === 'all' ? null : id);
   const p = pricing();
-  els.popKicker.textContent = isWs ? 'Choose strip or full'
-    : extra ? `Extra window · +${formatPrice(p.extraWindow)}` : 'Window tint';
-  // Windshield: how much of it (strip / full) + its shade
+  els.sheetTitle.textContent = id === 'all' ? 'Every tinted window' : zoneLabel(id);
+  els.sheetKicker.textContent = id === 'all' ? 'Window tint' : isWs ? 'Windshield' : extra ? `Extra window · +${formatPrice(p.extraWindow)}` : 'This window only';
   const modes = isWs ? windshieldModes() : [];
-  els.popModes.hidden = !modes.length;
-  els.popModes.innerHTML = modes.map((m) => `<button type="button" role="radio" class="pop-mode" data-mode="${m.id}" aria-checked="false"><span class="ws-mode-art ws-mode-art--${m.id}" aria-hidden="true"></span><strong>${m.label}</strong><small>+${formatPrice(m.id === 'full' ? p.windshieldFull : p.windshieldStrip)}</small></button>`).join('');
-  els.popModes.querySelectorAll('.pop-mode').forEach((b) => b.addEventListener('click', () => setWindshield(b.dataset.mode, null, { from: 'picker' })));
-  els.popChips.innerHTML = [0, ...SHADES.map((x) => x.vlt)].map((v) => chipHtml(v, false)).join('');
-  els.popChips.querySelectorAll('.shade-chip').forEach((c) => c.addEventListener('click', () => {
-    setZoneTint(id, Number(c.dataset.vlt), { from: 'picker' });
-    syncPicker();
-  }));
-  els.popAll.hidden = isWs;
-  els.pop.classList.toggle('is-windshield', isWs);
-  els.pop.hidden = false;
-  els.pin.hidden = false;
-  setDocked(compactStage());
-  if (was !== id) {
-    els.pop.classList.remove('is-in');
-    void els.pop.offsetWidth;
-    els.pop.classList.add('is-in');
-  }
+  els.sheetModes.hidden = !modes.length;
+  els.sheetModes.innerHTML = modes.map((m) => `<button type="button" role="radio" class="pop-mode" data-mode="${m.id}" aria-checked="false"><strong>${m.label}</strong><small>+${formatPrice(m.id === 'full' ? p.windshieldFull : p.windshieldStrip)}</small></button>`).join('');
+  els.sheetModes.querySelectorAll('.pop-mode').forEach((b) => b.addEventListener('click', () => setWindshield(b.dataset.mode, null, { from: 'picker' })));
+  const stops = pickerStops(id);
+  els.range.max = String(stops.length - 1);
+  els.range.setAttribute('aria-label', `${els.sheetTitle.textContent} shade`);
+  els.stops.innerHTML = stops.map((v, i) => `<button type="button" class="mini-stop" data-i="${i}" tabindex="-1" style="left:${(i / (stops.length - 1)) * 100}%"><span class="tint-swatch" style="--vlt:${v || 100}"${v ? '' : ' data-off'} aria-hidden="true"></span><b>${v ? `${v}%` : 'Off'}</b></button>`).join('');
+  els.stops.querySelectorAll('.mini-stop').forEach((b) => b.addEventListener('click', () => pickStop(Number(b.dataset.i))));
+  els.applyAll.hidden = id === 'all' || isWs;
+  els.sheet.hidden = false;
+  els.sheet.classList.toggle('is-windshield', isWs);
+  els.dockOpen.setAttribute('aria-expanded', 'true');
+  els.stage.classList.add('has-sheet');
+  if (!was && !reducedMotion) { els.sheet.classList.remove('is-in'); void els.sheet.offsetWidth; els.sheet.classList.add('is-in'); }
+  els.pin.hidden = id === 'all' || !viewer;
   syncPicker();
-  if (!was) {
-    // First open: appear in place (no slide from the previous spot).
-    els.pop.style.transition = 'none';
-    placePicker();
-    void els.pop.offsetWidth;
-    els.pop.style.transition = '';
-  } else placePicker();
+  placePicker();
+  viewer?.setFrameInset(els.sheet.offsetHeight + 12);
   els.hint.classList.add('is-hidden');
 }
 function closePicker() {
   if (!state.open) return;
   state.open = null;
   viewer?.focusZone(null);
-  els.pop.hidden = true;
+  els.sheet.hidden = true;
   els.pin.hidden = true;
-  els.leader.toggleAttribute('hidden', true);
-  els.stage.classList.remove('has-pop');
+  els.stage.classList.remove('has-sheet');
+  els.dockOpen.setAttribute('aria-expanded', 'false');
   viewer?.setFrameInset(0);
 }
-// Phones: the picker docks under the car and the stage grows a little to make room for it.
-function setDocked(on) {
-  els.pop.classList.toggle('is-docked', on);
-  els.leader.toggleAttribute('hidden', on);
-  els.stage.classList.toggle('has-pop', on);
-  viewer?.setFrameInset(on ? els.pop.offsetHeight + 16 : 0);
-}
 function currentVlt(id) {
+  if (id === 'all') return uniformVlt() ?? state.vlt;
   if (id === 'windshield') return state.windshield.mode === 'none' ? 0 : state.windshield.vlt;
   return isActive(id) ? state.tints.get(id) || 0 : 0;
 }
+/** The mini slider / a stop label picked a shade. `live` = still dragging. */
+function pickStop(i, { live = false } = {}) {
+  const id = state.open;
+  if (!id) return;
+  const vlt = pickerStops(id)[i];
+  if (id === 'all') applyToAll(vlt, { committed: !live });
+  else if (id === 'windshield') setWindshield(null, vlt, { from: 'picker' });
+  else if (vlt !== currentVlt(id)) setZoneTint(id, vlt, { from: 'picker' });
+  syncPicker();
+}
+els.range.addEventListener('input', () => pickStop(Number(els.range.value), { live: true }));
+els.range.addEventListener('change', () => pickStop(Number(els.range.value)));
 function syncPicker() {
   const id = state.open;
   if (!id) return;
   const vlt = currentVlt(id);
-  els.popValue.textContent = vlt ? `${vlt}%` : 'Off';
-  els.popValue.classList.toggle('is-off', !vlt);
-  els.popChips.querySelectorAll('.shade-chip').forEach((c) => c.setAttribute('aria-checked', String(Number(c.dataset.vlt) === vlt)));
-  els.popModes.querySelectorAll('.pop-mode').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === state.windshield.mode)));
-  els.popAll.disabled = !vlt;
-  const docked = els.pop.classList.contains('is-docked');
-  els.popAll.textContent = docked ? (vlt ? `${vlt}% on all` : 'All windows') : vlt ? `Use ${vlt}% on every window` : 'Use this shade on every window';
-  if (docked) viewer?.setFrameInset(els.pop.offsetHeight + 16);
+  const stops = pickerStops(id);
+  const i = Math.max(0, stops.indexOf(vlt));
+  els.range.value = String(i);
+  els.range.style.setProperty('--pos', `${(i / (stops.length - 1)) * 100}%`);
+  els.range.setAttribute('aria-valuetext', vlt ? `${vlt}% VLT` : 'No tint');
+  els.stops.querySelectorAll('.mini-stop').forEach((b) => b.classList.toggle('is-on', Number(b.dataset.i) === i));
+  els.sheetValue.textContent = id === 'all' && uniformVlt() == null && tintedIds().length ? 'Mix' : vlt ? `${vlt}%` : 'Off';
+  els.sheetValue.classList.toggle('is-off', !vlt);
+  els.sheetDesc.textContent = vlt ? (shadeByVlt(vlt)?.desc || '') : 'Factory glass, no film on this window';
+  els.sheetModes.querySelectorAll('.pop-mode').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === state.windshield.mode)));
+  els.applyAll.disabled = !vlt;
+  const narrow = els.stage.clientWidth < 480;
+  els.applyAllText.textContent = vlt ? (narrow ? `${vlt}% on every window` : `Apply ${vlt}% to every window`) : 'Apply to every window';
+  if (viewer) viewer.setFrameInset(els.sheet.offsetHeight + 12);
 }
+/** Pin on the window being edited (follows the car as it turns). */
 function placePicker() {
   const id = state.open;
-  if (!id || !viewer) return;
+  if (!id || id === 'all' || !viewer) return;
   const p = viewer.projectZone(id);
   if (!p) return;
-  const W = els.stage.clientWidth, H = els.stage.clientHeight;
   els.pin.style.transform = `translate(${p.x}px, ${p.y}px)`;
   els.pin.classList.toggle('is-behind', !p.facing || !p.onScreen);
-  if (els.pop.classList.contains('is-docked')) return; // phones: docked at the bottom of the stage
-  // Desktop: a corner of the stage that covers as little of the car as possible (never the
-  // window itself), with a leader line to the window.
-  const pw = els.pop.offsetWidth, ph = els.pop.offsetHeight, m = 16;
-  const car = viewer.projectBounds();
-  // the box's corners overshoot the body (roof is narrower than the wheels): trim a little
-  const tx = (car.x1 - car.x0) * 0.06, ty = (car.y1 - car.y0) * 0.08;
-  car.x0 += tx; car.x1 -= tx; car.y0 += ty; car.y1 -= ty;
-  const corners = [[W - pw - m, m], [m, 76], [W - pw - m, H - ph - 64], [m, H - ph - 64]];
-  const cost = ([cx, cy]) => {
-    const ox = Math.max(0, Math.min(cx + pw, car.x1) - Math.max(cx, car.x0));
-    const oy = Math.max(0, Math.min(cy + ph, car.y1) - Math.max(cy, car.y0));
-    const onPin = p.x > cx - 12 && p.x < cx + pw + 12 && p.y > cy - 12 && p.y < cy + ph + 12;
-    return ox * oy + (onPin ? 1e9 : 0);
-  };
-  let [x, y] = corners[0];
-  let best = Infinity;
-  for (const c of corners) { const k = cost(c); if (k < best - 1) { best = k; [x, y] = c; } }
-  els.pop.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-  // Leader: from the pin to the nearest point on the popover's edge.
-  const ex = Math.max(x, Math.min(x + pw, p.x)), ey = Math.max(y, Math.min(y + ph, p.y));
-  const show = p.onScreen && Math.hypot(ex - p.x, ey - p.y) > 24;
-  els.leader.toggleAttribute('hidden', !show); // (SVG has no .hidden property)
-  if (show) {
-    els.leaderLine.setAttribute('x1', p.x); els.leaderLine.setAttribute('y1', p.y);
-    els.leaderLine.setAttribute('x2', ex); els.leaderLine.setAttribute('y2', ey);
-    els.leader.classList.toggle('is-behind', !p.facing);
-  }
 }
-els.popClose.addEventListener('click', closePicker);
-els.popAll.addEventListener('click', () => {
+els.sheetClose.addEventListener('click', closePicker);
+els.dockOpen.addEventListener('click', () => (state.open ? closePicker() : openPicker('all')));
+els.applyAll.addEventListener('click', () => {
   const vlt = currentVlt(state.open);
   if (!vlt) return;
+  // every window on the car gets this shade (windows that were off are switched on too)
+  setZones(activeZones().map((z) => z.id));
   applyToAll(vlt);
+  closePicker();
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.open) closePicker(); });
 
@@ -474,10 +471,12 @@ function update() {
     if (row.hidden === shown) { row.hidden = !shown; if (shown && !reducedMotion) { row.classList.remove('is-arriving'); void row.offsetWidth; row.classList.add('is-arriving'); } }
     const vlt = shown ? state.tints.get(id) || 0 : 0;
     row.classList.toggle('is-on', !!vlt);
-    row.querySelector('.zone-row-value').textContent = vlt ? `${vlt}% · ${shadeName(vlt)}` : 'Factory glass';
+    row.querySelector('.zone-row-toggle').setAttribute('aria-checked', String(!!vlt));
+    row.querySelector('.zone-row-value').textContent = vlt ? `${vlt}%` : 'Off';
+    row.querySelector('.zone-row-shade .tint-swatch').style.setProperty('--vlt', vlt || 100);
+    row.querySelector('.zone-row-shade').toggleAttribute('data-off', !vlt);
     const price = row.querySelector('.zone-extra-price');
     if (price) price.textContent = `+${formatPrice(q.extraWindowPrice)}`;
-    row.querySelectorAll('.shade-chip').forEach((c) => c.setAttribute('aria-checked', String(Number(c.dataset.vlt) === vlt)));
   });
   els.packages.querySelectorAll('.studio-package').forEach((b) => {
     const p = PACKAGES.find((x) => x.id === b.dataset.package);
@@ -486,8 +485,10 @@ function update() {
   });
   els.count.textContent = `${n} of ${zonesNow.length}`;
   const u = uniformVlt();
-  els.badgeVlt.textContent = n ? (u != null ? `${u}%` : 'Mix') : '—';
-  els.badgeCount.textContent = n || q.windshield !== 'none' ? selectionText(q).replace('windshield strip', 'strip') : 'none selected';
+  els.dockValue.textContent = n || q.windshield !== 'none'
+    ? `${n ? (u != null ? `${u}%` : 'Mixed') : ''}${n ? ' · ' : ''}${selectionText(q).replace('windshield strip', 'strip')}`
+    : 'Pick your windows';
+  els.dockSwatch.style.setProperty('--vlt', n ? (u ?? state.vlt) : 100);
 
   // Windshield + film.
   const modes = windshieldModes();
@@ -502,8 +503,10 @@ function update() {
   els.wsShades.hidden = state.windshield.mode === 'none';
   els.wsShades.querySelectorAll('.shade-chip').forEach((c) => c.setAttribute('aria-checked', String(Number(c.dataset.vlt) === state.windshield.vlt)));
   els.ceramicAmount.textContent = formatPrice(q.ceramicPrice);
-  document.querySelectorAll('.film-option').forEach((c) => c.classList.toggle('is-selected', c.dataset.film === film));
-  document.querySelectorAll('.film-compare-card').forEach((c) => c.classList.toggle('is-selected', c.dataset.film === film));
+  document.querySelectorAll('.film-card').forEach((c) => c.classList.toggle('is-selected', c.dataset.film === film));
+  els.section.querySelector('.studio-step--film').classList.toggle('is-ceramic', q.ceramic);
+  els.upsell.hidden = q.ceramic || (!n && q.windshield === 'none');
+  els.upsellAmount.textContent = formatPrice(q.ceramicPrice);
   els.nudge.hidden = true;
   els.law.hidden = !['frontDriver', 'frontPassenger'].some((id) => { const t = isActive(id) ? state.tints.get(id) || 0 : 0; return t > 0 && t < FRONT_LEGAL_MIN_VLT; });
   renderSummary(q);
@@ -534,11 +537,12 @@ function update() {
 }
 const onFilm = () => {
   update();
-  const card = document.querySelector(`.film-option[data-film="${els.ceramic.checked ? 'Ceramic' : 'Carbon'}"]`);
+  const card = document.querySelector(`.film-card[data-film="${els.ceramic.checked ? 'Ceramic' : 'Carbon'}"]`);
   if (card && !reducedMotion) { card.classList.remove('is-pop'); void card.offsetWidth; card.classList.add('is-pop'); }
 };
 els.ceramic.addEventListener('change', onFilm);
 els.carbon.addEventListener('change', onFilm);
+els.upsell.addEventListener('click', () => { els.ceramic.checked = true; onFilm(); });
 
 // ---------- Booking hand-off (js/script.js owns the form) ----------
 function book() {
@@ -681,14 +685,24 @@ function showFallback(reason = '') {
 }
 
 // ---------- Toolbar ----------
-els.stage.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => viewer?.view(b.dataset.view)));
+// Before / After: "Before" shows the factory glass everywhere. Tap to switch, or press and hold
+// to peek at the factory glass and let go to see the tint again.
+const compareSwitches = [...els.stage.querySelectorAll('.js-compare')];
 function setCompare(on) {
   state.compare = on;
-  els.compare.setAttribute('aria-pressed', String(on));
-  els.compare.querySelector('span').textContent = on ? 'Showing factory glass' : 'Before / After';
+  compareSwitches.forEach((b) => b.setAttribute('aria-pressed', String(on)));
+  els.stage.classList.toggle('is-before', on);
   viewer?.setCompare(on);
 }
-els.compare.addEventListener('click', () => setCompare(!state.compare));
+compareSwitches.forEach((b) => {
+  let holdTimer = null, held = false;
+  b.addEventListener('pointerdown', () => { held = false; holdTimer = setTimeout(() => { held = true; setCompare(true); }, 350); });
+  const release = () => { clearTimeout(holdTimer); if (held) { setCompare(false); } };
+  b.addEventListener('pointerup', release);
+  b.addEventListener('pointerleave', release);
+  b.addEventListener('pointercancel', release);
+  b.addEventListener('click', (e) => { if (held) { held = false; e.preventDefault(); return; } setCompare(!state.compare); });
+});
 els.intro.addEventListener('click', () => { closePicker(); viewer?.playIntro(); });
 els.skip.addEventListener('click', () => viewer?.skipIntro());
 
@@ -762,7 +776,7 @@ async function startViewer() {
     // Intro fly-through: cinematic bars + a skip button while it plays
     viewer.on('intro-start', () => { closePicker(); els.stage.classList.add('is-intro'); });
     viewer.on('entrance-done', () => els.stage.classList.remove('is-intro'));
-    new ResizeObserver(() => { if (state.open) { setDocked(compactStage()); placePicker(); } }).observe(els.stage);
+    new ResizeObserver(() => { if (state.open) { viewer.setFrameInset(els.sheet.offsetHeight + 12); placePicker(); } }).observe(els.stage);
     window.tintStudio = { viewer, state, selectVehicle, setZones, setZoneTint, setWindshield, setExtraWindows, openPicker, closePicker, applyToAll }; // console debugging / tests
     if (state.vehicle.modelUrl) await loadInViewer(state.vehicle);
   } catch (err) {
